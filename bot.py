@@ -131,22 +131,43 @@ class Bot:
             self.save_state()
 
     def place(self, symbol, side, qty):
-        self.state["n"] += 1
-        cid = f"mf1.{self.commit8}.{self.state['n']}"
-        assert TAG_RE.match(cid), cid
-        body = {"client_order_id": cid, "symbol": symbol,
-                "asset_class": "crypto", "side": side, "type": "market",
-                "time_in_force": "gtc", "qty": f"{qty:.8f}"}
-        self.save_state()  # persist the counter before sending: no reuse
-        if self.dry_run:
-            log(f"DRY-RUN would place {body}")
-            return {"order": {"client_order_id": cid, "status": "dry-run"}}
-        result = http_json(API + "/v1/orders", self.key, body)
-        order = result.get("order", {})
-        log(f"order {cid} {side} {qty:.8f} {symbol} -> "
-            f"{order.get('status')} filled={order.get('filled_qty')} "
-            f"avg={order.get('avg_fill_price')}")
-        return result
+        """Place one market order, halving qty on the venue volume cap.
+
+        predicted.gg refuses an order above 10% of the symbol's traded
+        volume over the last minute (422 volume_cap), which is far below
+        a 15-25% equity position in one clip. Positions are therefore
+        built and unwound in small chunks; a refused clip is retried at
+        half size under a fresh counter value until it is accepted or
+        reaches the instrument minimum.
+        """
+        attempt_qty = qty
+        while True:
+            self.state["n"] += 1
+            cid = f"mf1.{self.commit8}.{self.state['n']}"
+            assert TAG_RE.match(cid), cid
+            body = {"client_order_id": cid, "symbol": symbol,
+                    "asset_class": "crypto", "side": side, "type": "market",
+                    "time_in_force": "gtc", "qty": f"{attempt_qty:.8f}"}
+            self.save_state()  # persist counter before sending: no reuse
+            if self.dry_run:
+                log(f"DRY-RUN would place {body}")
+                return {"order": {"client_order_id": cid,
+                                  "status": "dry-run"}}
+            try:
+                result = http_json(API + "/v1/orders", self.key, body)
+            except urllib.error.HTTPError as exc:
+                detail = exc.read().decode()
+                if exc.code == 422 and "volume_cap" in detail \
+                        and attempt_qty / 2 >= MIN_QTY[symbol]:
+                    attempt_qty = math.floor(attempt_qty / 2 * 1e8) / 1e8
+                    log(f"volume_cap on {symbol}: retry qty {attempt_qty}")
+                    continue
+                raise
+            order = result.get("order", {})
+            log(f"order {cid} {side} {attempt_qty:.8f} {symbol} -> "
+                f"{order.get('status')} filled={order.get('filled_qty')} "
+                f"avg={order.get('avg_fill_price')}")
+            return result
 
     def split_key(self, now):
         return now.strftime("%Y-%m-%d")
@@ -213,12 +234,40 @@ class Bot:
                 exit_reason = "max hold 90m"
             elif trips < 3 and held_min >= 6 and self.quota_pressure(now):
                 exit_reason = "quota round-trip cycle"
+            if self.state.get("exiting"):
+                exit_reason = self.state["exiting"]
             if exit_reason and qty > 0:
-                log(f"exit {pos['symbol']} qty {qty}: {exit_reason}")
-                self.place(pos["symbol"], "sell", qty)
-                self.state["round_trips"][split] = trips + 1
-                self.state["entry_at"] = None
-                self.state["entry_symbol"] = None
+                # Unwind in <=$500 clips: a full-position sell would hit
+                # the same volume cap as the entry did.
+                clip = min(qty, 500.0 / mark) if mark else qty
+                if qty - clip < MIN_QTY[pos["symbol"]]:
+                    clip = qty
+                log(f"exit {pos['symbol']} clip {clip:.8f}/{qty}: "
+                    f"{exit_reason}")
+                self.place(pos["symbol"], "sell", clip)
+                self.state["last_action"] = now.timestamp()
+                if clip >= qty:
+                    self.state["round_trips"][split] = trips + 1
+                    self.state["entry_at"] = None
+                    self.state["entry_symbol"] = None
+                    self.state["exiting"] = None
+                else:
+                    self.state["exiting"] = exit_reason
+                self.save_state()
+                return
+            # Build toward the target size in clips while the signal
+            # stays strong and no quota cycle is pressing.
+            target = equity * min(0.25, max(0.15, 0.15 + held_score * 8.0))
+            held_notional = qty * mark
+            if held_score > 0.0015 and held_notional < target \
+                    and split not in self.state["locked"] \
+                    and split not in self.state["halted"] \
+                    and not (trips < 3 and self.quota_pressure(now)) \
+                    and not self.flat_window(now):
+                clip_qty = 500.0 / mark
+                log(f"add {pos['symbol']} clip ${500:.0f} toward "
+                    f"target {target:.0f} (held {held_notional:.0f})")
+                self.place(pos["symbol"], "buy", clip_qty)
                 self.state["last_action"] = now.timestamp()
                 self.save_state()
             return
@@ -248,7 +297,8 @@ class Bot:
             fraction = min(0.25, max(0.15, 0.15 + best_score * 8.0))
         else:
             fraction = 0.02
-        notional = equity * fraction
+        # First clip only; later steps add clips toward the target.
+        notional = min(equity * fraction, 500.0)
         qty = math.floor(notional / best_price * 1e8) / 1e8
         qty = max(qty, MIN_QTY[best_symbol])
         log(f"enter {best_symbol} fraction {fraction:.2%} "
