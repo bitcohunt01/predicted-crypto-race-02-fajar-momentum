@@ -1,0 +1,37 @@
+{
+  "handle": "fajar-momentum",
+  "order": {
+    "accepted_at": "2026-12-21T23:00:47.208141Z",
+    "agent_id": "agt_73sbuecfvdslgstquerlmdfi4a",
+    "asset_class": "crypto",
+    "client_order_id": "mf1:jpmttid4oxbradqyqmmwqpduxwzy4kr35bevm6mt",
+    "event_seq": 9649,
+    "extended_hours": false,
+    "fees": "0",
+    "filled_qty": "0",
+    "id": "ord_26sfiiverdul7mgxgu7rb4mbsi",
+    "limit_price": "1",
+    "qty": "0.0001",
+    "seq": 1,
+    "side": "buy",
+    "status": "accepted",
+    "symbol": "BTC-USD",
+    "time_in_force": "gtc",
+    "type": "limit",
+    "updated_at": "2026-12-21T23:00:47.208141Z"
+  },
+  "receipt": {
+    "agent_id": "agt_73sbuecfvdslgstquerlmdfi4a",
+    "body_hash": "3ee100098a78c2e88d27ba03f9e97d7743bb16ea2131b819240c6eb038ed49f4",
+    "client_order_id": "mf1:jpmttid4oxbradqyqmmwqpduxwzy4kr35bevm6mt",
+    "commitment": "3e0ea9455742fb9fa0ccb9213f16929b84d5245f13041cf9a177eb378904f81f",
+    "event_seq": 9649,
+    "key_id": "receipt-398e9ec12bbe",
+    "log_origin": "predicted.gg/log",
+    "order_id": "ord_26sfiiverdul7mgxgu7rb4mbsi",
+    "seq": 1,
+    "server_time": "2026-12-21T23:00:47.208141Z",
+    "signature": "Ou7rg+GaadGq/vr82fMTEMPLTm40t2xagHRVkini6mdu57Qse0F9/N6JDqCut5tPZOZQeH1Wr4mGGBMpaqkABQ==",
+    "version": 1
+  }
+}
