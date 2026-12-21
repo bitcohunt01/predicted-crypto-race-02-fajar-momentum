@@ -56,8 +56,11 @@ def http_json(url, key=None, body=None, method=None):
         try:
             with urllib.request.urlopen(req, timeout=30) as resp:
                 return json.loads(resp.read().decode())
-        except urllib.error.HTTPError:
-            raise
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (429, 502, 503):
+                raise
+            last_exc = exc
+            time.sleep(2 * (attempt + 1))
         except Exception as exc:  # transient disconnects are common
             last_exc = exc
             time.sleep(2 * (attempt + 1))
